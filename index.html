@@ -45,6 +45,9 @@ nav button.on{color:#fff}
 .slot button{background:#fff}
 .col{--t:#e8a317;--b:#fff7e3}.s1,.s2{--t:#8a63d2;--b:#f4effd}.pra{--t:#e2603f;--b:#fff0ec}.pre{--t:#1e88c7;--b:#e9f5fd}.cen{--t:#3f63c6;--b:#eef2fd}
 </style></head><body><nav id="nav"></nav><main><h1>Il mio diario a tavola</h1><div id="msg" class="mut" role="status">Carico i tuoi dati…</div><div id="app"></div></main>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script>
 const MEALS=["Colazione","Pranzo","Cena","Spuntino"];
 // [pasto, nome, ingredienti, kcal, proteine, carboidrati, grassi]
@@ -64,7 +67,7 @@ const IDEE=[
 ["Cena","Crudo, mozzarella e insalata","Prosciutto crudo 60 g, mozzarella 100 g, insalata, pomodori, pane 40 g",500,35,24,29],
 ["Spuntino","Involtini di tacchino e Philadelphia","Fesa di tacchino 60 g, Philadelphia 30 g",145,15,2,8],
 ["Spuntino","Uovo sodo e pomodorini","1 uovo, pomodorini 150 g",110,8,6,6]];
-const DEF={piace:"pasta, pollo, zucchine, pomodori, acciughe, tonno, salmone, Philadelphia, prosciutto crudo e cotto, mozzarella, insalata, tacchino, spinaci, zucca, fagioli, uova, pesce, limone, pesto alla genovese, riso, gamberi, merluzzo, patate, salsa barbecue, gnocchi di patate, pasta ripiena con carne",evita:"finocchi, tofu, cipolla",sesso:"M",eta:"28",alt:"195",peso:"98",att:"1.55",spuntini:"0"};
+const DEF={piace:"",evita:"",sesso:"M",eta:"",alt:"",peso:"",att:"1.55",spuntini:"0"};
 const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 let P={...DEF},W={},D={},day=iso(new Date()),tab="Oggi",filt="Pranzo",db=null,uid=null,sample=null,ai=[],busy=false,note="",draft={};
 const $=id=>document.getElementById(id);
@@ -228,14 +231,34 @@ function vProfilo(a){
  const f={...P,...draft},t=target();
  const sel=(l,id,o)=>{const s=el("select",{id,onchange:e=>draft[id]=e.target.value},...o.map(([v,x])=>el("option",{value:v,textContent:x})));s.value=f[id];return el("label",{},l,s)};
  a.append(el("div",{className:"card"},sel("Sesso (per il calcolo)","sesso",[["M","Uomo"],["F","Donna"]]),field("Età","eta",f.eta,{inputMode:"numeric"}),field("Altezza (cm)","alt",f.alt,{inputMode:"numeric"}),field("Peso (kg)","peso",f.peso,{inputMode:"decimal"}),sel("Spuntini","spuntini",[["1","Con spuntini"],["0","Senza: pasti principali più abbondanti"]]),sel("Attività","att",[["1.2","Sedentario"],["1.35","Un po' di movimento"],["1.55","Allenamento 3-5 volte"],["1.7","Lavoro fisico o sport intenso"]]),el("div",{className:"row"},el("button",{className:"pri",textContent:"Salva",onclick:()=>{P={...P,...draft};draft={};save("profilo",P);render()}}))));
+ if(auth)a.append(el("div",{className:"card"},el("div",{className:"mut",textContent:"Accesso: "+auth.currentUser.email}),el("div",{className:"row"},el("button",{textContent:"Esci",onclick:()=>auth.signOut()}))));
  if(t)a.append(el("div",{className:"card"},el("div",{className:"big",textContent:t.k+" kcal"}),el("div",{textContent:`Proteine ${t.p} g · Carboidrati ${t.c} g · Grassi ${t.f} g`}),el("div",{className:"mut",textContent:(t.cut?"Stima con un deficit moderato. ":"Con questi dati non applico un deficit. ")+"È un'indicazione generale, non un piano medico: per patologie o dubbi senti medico o nutrizionista."})));
 }
-function render(){const a=$("app"),y=scrollY;a.replaceChildren();({Gusti:vGusti,Oggi:vOggi,Dieta:vDieta,Idee:vIdee,Peso:vPeso,Profilo:vProfilo})[tab](a);
+function render(){if(auth&&!auth.currentUser)return;const a=$("app"),y=scrollY;a.replaceChildren();({Gusti:vGusti,Oggi:vOggi,Dieta:vDieta,Idee:vIdee,Peso:vPeso,Profilo:vProfilo})[tab](a);
  $("nav").replaceChildren(...["Oggi","Dieta","Idee","Gusti","Peso","Profilo"].map(t=>el("button",{className:t===tab?"on":"",textContent:t,onclick:()=>{tab=t;note="";draft={};render();scrollTo(0,0)}})));scrollTo(0,y)}
+// Configurazione Firebase: non è segreta, i dati li proteggono le regole di Firestore
+const FB={apiKey:"AIzaSyAw8_7t-vh1hD_GLYNU2Xtlqb3e0dyiGeE",authDomain:"dieta-e6227.firebaseapp.com",projectId:"dieta-e6227",storageBucket:"dieta-e6227.firebasestorage.app",messagingSenderId:"76604167716",appId:"1:76604167716:web:648b46b126a9fd79cd6ab1"};
+let auth=null;
+async function carica(){const[p,w]=await Promise.all([load("profilo"),load("pesi")]);P={...DEF,...p};W=w||{};D={};D[day]=await load("g_"+day)||[];
+ $("msg").textContent=db?"":"I dati restano solo in questo browser.";render()}
+// al primo accesso porta online quello che era salvato solo nel telefono
+async function copiaLocali(){for(const key of Object.keys(localStorage)){if(!key.startsWith("dieta_"))continue;const r=db.doc(path(key.slice(6)));if(!(await r.get()).exists)await r.set({j:localStorage.getItem(key)});localStorage.removeItem(key)}}
+function vAccesso(){
+ $("nav").replaceChildren();
+ const mail=el("input",{type:"email",autocomplete:"username",required:true}),pw=el("input",{type:"password",autocomplete:"current-password",required:true}),esito=el("div",{className:"mut",role:"status"});
+ const entra=async e=>{e.preventDefault();esito.textContent="Entro…";
+  try{await auth.signInWithEmailAndPassword(mail.value.trim(),pw.value)}catch(x){esito.textContent=x.code==="auth/network-request-failed"?"Nessuna connessione.":x.code==="auth/too-many-requests"?"Troppi tentativi, riprova più tardi.":"Email o password non corrette."}};
+ $("app").replaceChildren(el("form",{className:"card",onsubmit:entra},el("h2",{textContent:"Accedi"}),el("label",{},"Email",mail),el("label",{},"Password",pw),el("div",{className:"row"},el("button",{className:"pri",type:"submit",textContent:"Entra"})),esito));
+}
 (async()=>{
- try{if(window.claude?.use){const[d,u,s]=await Promise.all([claude.use("db"),claude.use("user"),claude.use("sample")]);sample=s;if(d&&u){uid=await u.id();if(uid)db=d}}
-  const[p,w]=await Promise.all([load("profilo"),load("pesi")]);P={...DEF,...p};W=w||{};D[day]=await load("g_"+day)||[];
-  $("msg").textContent=db?"":"I dati restano solo in questo browser.";render()}
- catch(e){$("msg").textContent="Non riesco a caricare i dati. Chiudi e riapri la pagina."}
+ try{if(window.claude?.use){const[d,u,s]=await Promise.all([claude.use("db"),claude.use("user"),claude.use("sample")]);sample=s;if(d&&u){uid=await u.id();if(uid)db=d}return await carica()}
+  firebase.initializeApp(FB);auth=firebase.auth();
+  auth.onAuthStateChanged(async u=>{
+   D={};W={};P={...DEF};draft={};note="";ai=[];tab="Oggi";db=null;uid=null;
+   if(!u){$("msg").textContent="";return vAccesso()}
+   uid=u.uid;db=firebase.firestore();$("msg").textContent="Carico i tuoi dati…";$("app").replaceChildren();
+   try{await copiaLocali();await carica()}
+   catch(e){$("msg").textContent="Non riesco a leggere i dati online. Controlla le regole di Firestore.";$("app").replaceChildren(el("button",{textContent:"Esci",onclick:()=>auth.signOut()}))}})}
+ catch(e){$("msg").textContent="Non riesco a collegarmi. Controlla la connessione e riapri la pagina."}
 })();
 </script></body></html>
